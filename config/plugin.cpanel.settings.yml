@@ -9,3 +9,6 @@ api_tokens:
 self_signed_hosts: []
 # The private key the pulls and deploys use to reach the accounts over SSH (authorized in cPanel → Security → SSH Access). Default: ~/.ssh/id_ed25519.
 ssh_key: ~/.ssh/id_ed25519
+# The name of this plugin's menu button on a site row, instead of the provider's: one string, or one
+# per language, label: { en: Acme Cloud, ar: "سحابة أكمي" }. Empty keeps the provider's name.
+label: ""

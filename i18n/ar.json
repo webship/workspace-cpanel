@@ -1,0 +1,19 @@
+{
+  "CPANEL": "CPANEL",
+  "Deploy with rsync…": "النشر عبر rsync…",
+  "Last 50 lines of error_log": "آخر 50 سطرًا من error_log",
+  "Link and domains": "الربط والنطاقات",
+  "list failed": "فشل عرض القائمة",
+  "the link names no user or no valid host": "الربط لا يسمّي مستخدمًا أو مضيفًا صالحًا",
+  "cPanel": "cPanel",
+  "cPanel API tokens by user@host": "رموز API في cPanel حسب user@host",
+  "A map of cPanel user@host → API token (cPanel → Security → Manage API Tokens), one per account the dashboard lists domains for. Each token is sent only to the host in its key; a project link that names another host is refused. A key without @host is not used. Injected only into cPanel jobs, never printed.": "خريطة من user@host في cPanel → رمز API (cPanel → Security → Manage API Tokens)، واحد لكل حساب تعرض لوحة التحكم نطاقاته. لا يُرسل كل رمز إلا إلى المضيف المذكور في مفتاحه؛ ويُرفض ربط مشروع يسمّي مضيفًا آخر. لا يُستخدم مفتاح بلا @host. يُحقن في مهام cPanel فقط، ولا يُطبع أبدًا.",
+  "Servers with a self-signed certificate": "الخوادم ذات الشهادة الموقّعة ذاتيًا",
+  "The cPanel servers whose certificate is not checked. Empty: every certificate is checked, and a server whose certificate does not verify is not sent a token.": "خوادم cPanel التي لا تُفحص شهاداتها. الفراغ: تُفحص كل شهادة، ولا يُرسل رمز إلى خادم لا تتحقق شهادته.",
+  "SSH key for the pulls": "مفتاح SSH لعمليات السحب",
+  "The private key the pulls and deploys use to reach the accounts over SSH (authorized in cPanel → Security → SSH Access). Default: ~/.ssh/id_ed25519.": "المفتاح الخاص الذي تستخدمه عمليات السحب والنشر للوصول إلى الحسابات عبر SSH (مصرَّح به في cPanel → Security → SSH Access). الافتراضي: ~/.ssh/id_ed25519.",
+  "API token of the cPanel account CHANGE_ME_USER@CHANGE_ME_HOST (the placeholder)": "رمز API لحساب cPanel ‏CHANGE_ME_USER@CHANGE_ME_HOST (العنصر النائب)",
+  "One line per cPanel account under api_tokens, its user@host then its API token. Rename CHANGE_ME_USER@CHANGE_ME_HOST to the account's user and server in the Raw YAML tab (this form changes values, not names), and put its token here.": "سطر واحد لكل حساب cPanel تحت api_tokens: الـ user@host الخاص به ثم رمز API. أعد تسمية CHANGE_ME_USER@CHANGE_ME_HOST إلى مستخدم الحساب وخادمه في تبويب Raw YAML (هذا النموذج يغيّر القيم لا الأسماء)، وضع رمزه هنا.",
+  "Menu button name": "اسم زر القائمة",
+  "The name of this plugin's button on each site row, instead of the provider's, in each language if you like. Empty keeps the provider's name.": "اسم زر هذه الإضافة في كل صف موقع بدلًا من اسم المزوّد، بكل لغة إن شئت. يُبقي الحقل الفارغ اسم المزوّد."
+}
