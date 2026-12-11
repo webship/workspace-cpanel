@@ -30,7 +30,7 @@ bash cmd-tools-cpanel.sh <project>          # linked or not, and to what
 - "not linked": say so, with the line it prints. Linking is done once, by the person or when they
   give you the id: `bash cmd-tools-cpanel.sh <project> --link user@host:/home/user/public_html`.
 - A command that is missing on the machine: stop and say which, with where to get it.
-- The credential is api_tokens (by cPanel user) in core/config/plugin.cpanel.settings.yml. Never read it, print it or copy it. When the provider
+- The credential is api_tokens (keyed user@host, each token bound to its server) in core/config/plugin.cpanel.settings.yml. Never read it, print it or copy it. When the provider
   refuses it, say that this is where it is set.
 
 ## Read

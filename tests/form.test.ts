@@ -17,12 +17,12 @@ const walk = (dir: string): string[] => fs.readdirSync(path.join(PKG, dir), { wi
 test('the placeholder token entry is explained by its label and by the comment above it', () => {
   // The labels file is flat YAML: a key at the margin, then its indented label and info.
   const labels = read('config/settings.labels.yml');
-  const block = labels.slice(labels.indexOf('\napi_tokens.CHANGE_ME_USER:\n'));
-  assert.ok(block.length > 1 && labels.includes('\napi_tokens.CHANGE_ME_USER:\n'), 'the entry has a label');
-  assert.match(block, /^  label: .*cPanel user/m);
-  assert.match(block, /^  info: .*its user then its API token.*Raw YAML/m);
+  const block = labels.slice(labels.indexOf('\napi_tokens.CHANGE_ME_USER@CHANGE_ME_HOST:\n'));
+  assert.ok(block.length > 1 && labels.includes('\napi_tokens.CHANGE_ME_USER@CHANGE_ME_HOST:\n'), 'the entry has a label');
+  assert.match(block, /^  label: .*cPanel account/m);
+  assert.match(block, /^  info: .*its user@host then its API token.*Raw YAML/m);
   const template = read('config/plugin.cpanel.settings.yml');
-  const above = template.split('\n')[template.split('\n').findIndex((l) => /^\s+CHANGE_ME_USER:/.test(l)) - 1];
+  const above = template.split('\n')[template.split('\n').findIndex((l) => /^\s+CHANGE_ME_USER@CHANGE_ME_HOST:/.test(l)) - 1];
   assert.match(above, /^\s+# One line per cPanel account/, 'the comment the form shows when it has no label of its own');
   assert.doesNotMatch(template, /^\s+#\s*[\w.-]+:\s*CHANGE_ME\s*$/m, 'no commented-out entry for the form to show as a description');
 });

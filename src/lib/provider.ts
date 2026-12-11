@@ -4,8 +4,53 @@
  * The link is `.cpanel/workspace.yml` (user, host, remote docroot); the account's domains come from
  * the UAPI over HTTPS with the account's API token from plugin.cpanel.settings.yml; the pulls, the
  * deploy and the log go over SSH through cmd-tools-cpanel.sh in a screen session.
+ *
+ * A token is bound to its server in the settings (`api_tokens` keyed `user@host`) and is sent only
+ * there: the link file sits in the project, and a repository may ship one, so the link chooses which
+ * bound token to use, never where a token goes. The certificate is checked unless the settings list
+ * the host in `self_signed_hosts`, and the header is read from a file only this user can read.
  */
 
+/** A host as the settings and a link write it: lower case, no trailing dot. */
+export const normHost = (h: unknown): string => String(h == null ? '' : h).trim().toLowerCase().replace(/\.$/, '');
+
+/**
+ * The token for `user` at `host`, or why there is none. Only a key `user@host` binds a token to a
+ * server; a bare `user` key (the form before 1.0.15) is never sent anywhere and says what to rename.
+ */
+export function boundToken(map: unknown, user: string, host: string): { token: string } | { why: string } {
+  const m = map && typeof map === 'object' ? (map as Record<string, unknown>) : {};
+  const want = `${user}@${normHost(host)}`;
+  for (const [k, v] of Object.entries(m)) {
+    const at = k.lastIndexOf('@');
+    if (at < 1) continue;
+    if (`${k.slice(0, at)}@${normHost(k.slice(at + 1))}` === want) {
+      const t = configured(v);
+      return t ? { token: t } : { why: `no token for ${want}` };
+    }
+  }
+  if (configured(m[user])) return { why: `the token of ${user} is not bound to a server: rename its key to ${user}@<its cPanel server> in api_tokens; nothing was sent to ${normHost(host)}` };
+  const other = Object.keys(m).find((k) => k.startsWith(`${user}@`) && configured(m[k]));
+  if (other) return { why: `the token of ${user} is bound to ${normHost(other.slice(other.lastIndexOf('@') + 1))}, not to ${normHost(host)}: the link is refused` };
+  return { why: `no token for ${want}` };
+}
+
+/** Whether the settings let this host's certificate go unchecked (a server with a self-signed one). */
+export function selfSigned(list: unknown, host: string): boolean {
+  return Array.isArray(list) && list.some((h) => normHost(h) === normHost(host));
+}
+
+/** Run `fn` with curl arguments that read these headers from a 600 file, removed after: never on curl's command line. */
+export async function withHeaderFile<T>(headers: string[], fn: (args: string[]) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-cpanel-'));
+  const file = path.join(dir, 'headers');
+  fs.writeFileSync(file, `${headers.join('\n')}\n`, { mode: 0o600 });
+  try { return await fn(['-H', `@${file}`]); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import type { PluginApi, PluginLib } from '@webship.co/workspace-plugin-api';
 import { configured } from '@webship.co/workspace-hosting';
 import type { EnvInfo, EnvRow, HostingLink, HostingProvider } from '@webship.co/workspace-hosting';
@@ -15,27 +60,25 @@ import { cpanelLinkOf } from './link';
 export function cpanelProvider(api: PluginApi): HostingProvider {
   const settings = () => api.settings.read() || {};
 
-  /** The token of one account: `api_tokens` is a map by user. */
-  const tokenFor = (user: string): string | null => {
-    const map = settings().api_tokens;
-    if (map && typeof map === 'object') return configured((map as Record<string, unknown>)[user]);
-    return null;
-  };
 
   const jobEnv = (): NodeJS.ProcessEnv | null => {
     const map = settings().api_tokens;
     const any = map && typeof map === 'object' && Object.values(map as Record<string, unknown>).some((v) => configured(v));
-    return any ? { ...process.env, CPANEL_API_TOKENS: JSON.stringify(map), CPANEL_SSH_KEY: String(settings().ssh_key || '~/.ssh/id_ed25519') } : null;
+    const self = Array.isArray(settings().self_signed_hosts) ? settings().self_signed_hosts : [];
+    return any ? { ...process.env, CPANEL_API_TOKENS: JSON.stringify(map), CPANEL_SELF_SIGNED_HOSTS: JSON.stringify(self), CPANEL_SSH_KEY: String(settings().ssh_key || '~/.ssh/id_ed25519') } : null;
   };
 
   async function environments(link: HostingLink, lib: PluginLib, env: NodeJS.ProcessEnv): Promise<EnvInfo> {
     const fields = (link as any).fields || {};
-    const user = fields.user; const host = fields.host;
+    const user = String(fields.user || ''); const host = normHost(fields.host);
     const id = link.id as string;
-    const token = user ? tokenFor(user) : null;
-    if (!token) return { id, rows: [], why: `no token for ${user || 'the account'}` };
-    const out = await lib.run('curl', ['-sS', '-k', '-m', '30', '-H', `Authorization: cpanel ${user}:${token}`, `https://${host}:2083/execute/DomainInfo/list_domains`],
-      process.env.HOME, { timeoutMs: 40 * 1000, env });
+    if (!user || !/^[a-z0-9.-]+$/.test(host)) return { id, rows: [], why: 'the link names no user or no valid host' };
+    const found = boundToken(settings().api_tokens, user, host);
+    if (!('token' in found)) return { id, rows: [], why: found.why };
+    const tls = selfSigned(settings().self_signed_hosts, host) ? ['-k'] : [];
+    const out = await withHeaderFile([`Authorization: cpanel ${user}:${found.token}`], (auth) => lib.run('curl',
+      ['-sS', ...tls, '-m', '30', ...auth, `https://${host}:2083/execute/DomainInfo/list_domains`],
+      process.env.HOME, { timeoutMs: 40 * 1000, env }));
     if (!out.ok) return { id, rows: [], why: 'list failed' };
     let data: any;
     try { data = JSON.parse(String(out.stdout)).data || {}; } catch (_) { return { id, rows: [], why: 'list failed' }; }
@@ -55,7 +98,7 @@ export function cpanelProvider(api: PluginApi): HostingProvider {
     linkHint: (project) => `bash cmd-tools-cpanel.sh ${project} --link user@host:/home/user/public_html`,
     consoleUrl: (link) => { const h = (link as any).fields && (link as any).fields.host; return h ? `https://${h}:2083/` : null; },
     jobEnv,
-    tokenHint: 'api_tokens (by cPanel user) in core/config/plugin.cpanel.settings.yml',
+    tokenHint: 'api_tokens (keyed user@host, each token bound to its server) in core/config/plugin.cpanel.settings.yml',
     environments,
     tools: {
       status: { verb: 'cpanel', label: 'Link and domains', icon: 'info', args: [] },
