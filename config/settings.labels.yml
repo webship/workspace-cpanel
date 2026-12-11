@@ -11,3 +11,7 @@ ssh_key:
 api_tokens.CHANGE_ME_USER@CHANGE_ME_HOST:
   label: API token of the cPanel account CHANGE_ME_USER@CHANGE_ME_HOST (the placeholder)
   info: One line per cPanel account under api_tokens, its user@host then its API token. Rename CHANGE_ME_USER@CHANGE_ME_HOST to the account's user and server in the Raw YAML tab (this form changes values, not names), and put its token here.
+label:
+  label: Menu button name
+  info: The name of this plugin's button on each site row, instead of the provider's, in each language if you like. Empty keeps the provider's name.
+  languages: true
