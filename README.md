@@ -20,6 +20,18 @@ bash core/scripts/plugins.sh --configure cpanel      # core/config/plugin.cpanel
 
 The same four steps are buttons on the dashboard's **Settings → Plugins** page.
 
+### The API tokens, each bound to its server
+
+```yaml
+api_tokens:
+  example-user@server.example.com: <the account's API token>
+self_signed_hosts: []     # servers whose certificate is not checked
+```
+
+A token is keyed `user@host` and is sent only to that host. A project's link (`.cpanel/workspace.yml`) picks which bound token to use and never where a token goes: the link file sits in the project, and a repository may ship one, so a link that names another host is refused and nothing is sent. The certificate is checked unless the host is in `self_signed_hosts`, and curl reads the header from a file only you can read, never from its command line.
+
+Before 1.0.15 the keys were the user alone. Such a key is no longer used: rename it to `user@host` with the account's own server.
+
 ## The items it carries
 
 The workspace is container-based (DDEV by default). Each item lands in the folder of its kind, when

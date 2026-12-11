@@ -75,10 +75,11 @@ bash cmd-tools-cpanel.sh <project> --link user@host:/home/user/public_html
 
 | Key | What it is |
 | --- | --- |
-| `api_tokens:` | A map of cPanel user → API token (cPanel → Security → Manage API Tokens), one per account the dashboard lists domains for. Example: a nested map, one user per line. Injected only into cPanel jobs, never printed. |
+| `api_tokens:` | A map of cPanel user@host → API token (cPanel → Security → Manage API Tokens), one per account the dashboard lists domains for. Each token is sent only to the host in its key; a link that names another host is refused, and a key without @host is not used. Injected only into cPanel jobs, never printed, never on a command line. |
+| `self_signed_hosts:` | The cPanel servers whose certificate is not checked (a server with a self-signed one). Empty by default: every certificate is checked. |
 | `ssh_key:` | The private key the pulls and deploys use to reach the accounts over SSH (authorized in cPanel → Security → SSH Access). Default: ~/.ssh/id_ed25519. |
 
-The dashboard reaches cPanel with api_tokens (by cPanel user) in core/config/plugin.cpanel.settings.yml. The file is created mode 600 and its secrets are
+The dashboard reaches cPanel with api_tokens (keyed user@host, each token bound to its server) in core/config/plugin.cpanel.settings.yml. The file is created mode 600 and its secrets are
 masked on the Settings page. Never print them, never copy them into another file, and never commit
 the file.
 
@@ -95,8 +96,10 @@ bash core/scripts/plugins.sh --check cpanel                     # the commands i
 
 ## Traps
 
-- **Two ways in, for two things.** The API token (`api_tokens:`, one per cPanel user) only lists the domains of the account; the pulls, the deploy and the log go over SSH with the key in `ssh_key:`.
-- **"no token for <user>"**: `api_tokens:` has no entry for the user of the link.
+- **Two ways in, for two things.** The API token (`api_tokens:`, one per cPanel account, keyed `user@host`) only lists the domains of the account; the pulls, the deploy and the log go over SSH with the key in `ssh_key:`.
+- **"no token for <user>@<host>"**: `api_tokens:` has no entry for the user and the host of the link.
+- **"not bound to a server"**: the token is keyed by the user alone (the form before 1.0.15). Rename its key to `user@host`, with the account's own server, not the host a project's link happens to name.
+- **"bound to <host>, not to <other host>"**: the project's link names another server than the one the token belongs to. The link file can come with a repository: nothing is sent, and the link is what to check.
 - **A deploy is an rsync that deletes**: it syncs the local docroot to the remote document root and removes there what is gone here. It leaves `sites/default/files`, `settings.php`, `.git` and `.ddev` alone, and asks before it syncs.
 - **The database pull runs `drush sql:dump` in the remote docroot**, over SSH: the site there needs drush. It replaces the local database; the current one is exported to `backups/` first, unless `--no-safety-backup` was given.
 - **An account can serve several domains**: `--environment` names the domain for one run, `--select` remembers it.

@@ -18,7 +18,7 @@ import { spawnSync } from 'child_process';
 // Compiled, these tests run from dist/tests, so the package root is one folder further up.
 const PKG = fs.existsSync(path.join(__dirname, '..', 'package.json')) ? path.join(__dirname, '..') : path.join(__dirname, '..', '..');
 const HOOKS = ['scripts/functions/fun-cpanel.sh', 'scripts/functions/fun-cpanel-tool.sh'].map((f) => path.join(PKG, f));
-const TOKEN_SENTENCE = 'No API token for cPanel user site1user: add site1user: <token> under api_tokens in core/config/plugin.cpanel.settings.yml';
+const TOKEN_SENTENCE = 'No API token for site1user@example.invalid: add site1user@example.invalid: <token> under api_tokens in core/config/plugin.cpanel.settings.yml';
 
 /** This machine's own copy of a tool, from its PATH. */
 function which(tool: string): string | null {
@@ -28,16 +28,19 @@ function which(tool: string): string | null {
   }
   return null;
 }
-const BASIC = ['bash', 'python3', 'grep', 'sed', 'head', 'tail', 'awk', 'tr', 'cat', 'dirname', 'mkdir', 'touch', 'date', 'mktemp', 'find'];
+const BASIC = ['bash', 'python3', 'grep', 'sed', 'head', 'tail', 'awk', 'tr', 'cat', 'dirname', 'mkdir', 'touch', 'date', 'mktemp', 'find', 'rm'];
 const skip = ['bash', 'python3', 'grep', 'sed', 'head'].every((t) => which(t)) ? false : 'bash, python3, grep, sed or head is not here';
 
-/** ssh, rsync and curl that reach nothing; curl writes down what it was asked (@ROOT@ is the workspace). */
+/** What a stand-in curl writes down: each argument on a line, and each line of a `-H @file` as `header: …`. */
+const LOG_CURL = 'for a in "$@"; do printf "%s\\n" "$a" >> "@ROOT@/curl.calls"; case "$a" in @*) while IFS= read -r l; do printf "header: %s\\n" "$l" >> "@ROOT@/curl.calls"; done < "\${a#@}" ;; esac; done;';
+
+/** ssh, rsync and curl that reach nothing; curl writes down its arguments, and the lines of a header file (`-H @file`) as `header: …` (@ROOT@ is the workspace). */
 const OFFLINE: Record<string, string> = {
   ssh: 'echo "ssh: Could not resolve hostname" >&2; exit 255',
   rsync: 'exit 12',
-  curl: 'printf "%s\\n" "$@" >> "@ROOT@/curl.calls"; echo "curl: (6) Could not resolve host" >&2; exit 6',
+  curl: `${LOG_CURL} echo "curl: (6) Could not resolve host" >&2; exit 6`,
 };
-const ANSWERING_CURL = `printf "%s\\n" "$@" >> "@ROOT@/curl.calls"; case "$*" in
+const ANSWERING_CURL = `${LOG_CURL} case "$*" in
   *DomainInfo/list_domains*) echo '{"data":{"main_domain":"example.invalid","addon_domains":["shop.example.invalid"],"sub_domains":[],"parked_domains":[]}}' ;;
   *Quota/get_quota_info*) echo '{"data":{"megabytes_used":12,"megabyte_limit":100}}' ;;
   *) exit 6 ;;
@@ -102,7 +105,7 @@ test('without an API token, the status of a linked project shows the link, says 
 });
 
 test('a token left at CHANGE_ME is no token', { skip }, () => {
-  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user: CHANGE_ME\n' });
+  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user@example.invalid: CHANGE_ME\n' });
   const { status, out } = run(root);
   clean(out);
   assert.strictEqual(times(out, TOKEN_SENTENCE), 1, out);
@@ -149,17 +152,19 @@ test('without rsync, the status says so once, and fails', { skip }, () => {
 });
 
 test('with a token but no answer from the account, the status says so without a traceback, and fails', { skip }, () => {
-  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user: test-token\n' });
+  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user@example.invalid: test-token\n' });
   const { status, out } = run(root);
   clean(out);
   local(out);
   assert.match(out, /\(could not list the domains — check the API token and that https:\/\/example\.invalid:2083 answers\)/);
-  assert.match(curlCalls(root), /^Authorization: cpanel site1user:test-token$/m, 'the token from the settings file was sent');
+  assert.match(curlCalls(root), /^header: Authorization: cpanel site1user:test-token$/m, 'the token from the settings file was sent, from a header file');
+  assert.doesNotMatch(curlCalls(root), /^Authorization/m, 'the token is not on curl\'s command line');
+  assert.doesNotMatch(curlCalls(root), /^-k$/m, 'the certificate is checked');
   assert.notStrictEqual(status, 0);
 });
 
 test('with a token and an answer, the domains are listed and the run succeeds', { skip }, () => {
-  const root = workspace({ ...OFFLINE, curl: ANSWERING_CURL }, { settings: 'api_tokens: { site1user: test-token }\n' });
+  const root = workspace({ ...OFFLINE, curl: ANSWERING_CURL }, { settings: 'api_tokens: { site1user@example.invalid: test-token }\n' });
   const { status, out } = run(root);
   clean(out);
   local(out);
@@ -175,4 +180,45 @@ test('a project that is not linked shows how to link it, needs no token, and suc
   assert.match(out, /not linked\. Link it with:/);
   assert.doesNotMatch(out, /No API token/);
   assert.strictEqual(status, 0, out);
+});
+
+// #33: the link file sits in the project, and a repository may ship one; it picks a bound token, never where a token goes.
+test('a token is sent only to the host its key binds it to: a link that names another host is refused, and nothing is sent', { skip }, () => {
+  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user@server.example.test: test-token\n' });
+  const { status, out } = run(root);
+  clean(out);
+  assert.match(out, /The token of site1user is bound to server\.example\.test, not to example\.invalid, the host this link names: nothing was sent\./);
+  assert.notStrictEqual(status, 0);
+  assert.strictEqual(curlCalls(root), '', 'no UAPI call to the host the link names');
+});
+
+test('a token keyed by user alone (before 1.0.15) is bound to no server and is never sent', { skip }, () => {
+  const root = workspace(OFFLINE, { settings: 'api_tokens:\n  site1user: test-token\n' });
+  const { status, out } = run(root);
+  clean(out);
+  assert.match(out, /The token of site1user is not bound to a server: rename its key to site1user@<its cPanel server>/);
+  assert.notStrictEqual(status, 0);
+  assert.strictEqual(curlCalls(root), '');
+});
+
+test('the host matches without regard to case or a trailing dot', { skip }, () => {
+  const root = workspace({ ...OFFLINE, curl: ANSWERING_CURL }, { settings: 'api_tokens:\n  site1user@Example.Invalid.: test-token\n' });
+  const { status, out } = run(root);
+  assert.match(out, /example\.invalid\s+main/);
+  assert.strictEqual(status, 0, out);
+});
+
+test('the certificate goes unchecked only for a host the settings list in self_signed_hosts', { skip }, () => {
+  const root = workspace({ ...OFFLINE, curl: ANSWERING_CURL }, { settings: 'api_tokens:\n  site1user@example.invalid: test-token\nself_signed_hosts:\n  - example.invalid\n' });
+  const { status } = run(root);
+  assert.strictEqual(status, 0);
+  assert.match(curlCalls(root), /^-k$/m);
+});
+
+test('from the dashboard (CPANEL_API_TOKENS), the same binding holds', { skip }, () => {
+  const root = workspace();
+  const { status, out } = run(root, { CPANEL_API_TOKENS: JSON.stringify({ 'site1user@server.example.test': 'test-token' }), CPANEL_SELF_SIGNED_HOSTS: '[]' });
+  assert.match(out, /bound to server\.example\.test, not to example\.invalid/);
+  assert.notStrictEqual(status, 0);
+  assert.strictEqual(curlCalls(root), '');
 });

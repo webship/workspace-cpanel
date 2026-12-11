@@ -5,34 +5,76 @@
 # hooks the hosting dispatcher (fun-cpanel-tool.sh) calls for one project directory. Everything
 # defaults to read-only; --link, --push, --pull-db and --pull-files each demand their flag.
 
-# The dashboard passes the tokens map as CPANEL_API_TOKENS (JSON by user) and the key as
-# CPANEL_SSH_KEY; on the host they come from core/config/plugin.cpanel.settings.yml.
-function cpanel_token_for() {
-  local user="$1";
+# The dashboard passes the tokens map as CPANEL_API_TOKENS (JSON, keyed user@host), the hosts whose
+# certificate goes unchecked as CPANEL_SELF_SIGNED_HOSTS (JSON list) and the key as CPANEL_SSH_KEY; on
+# the host they come from core/config/plugin.cpanel.settings.yml.
+#
+# A token is bound to its server: only a key `user@host` is read, for that user at that host. The link
+# file sits in the project, and a repository may ship one, so the link chooses which bound token to use,
+# never where a token goes. A bare `user` key (the form before 1.0.15) is never sent anywhere.
+function cpanel_settings_json() {
   if [ -n "${CPANEL_API_TOKENS:-}" ] ; then
-    printf '%s' "${CPANEL_API_TOKENS}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1],""))' "${user}" 2>/dev/null ;
-  else
-    # Either `api_tokens: {user: token}` on one line or a nested map under `api_tokens:`.
-    python3 - "${WORKSPACE_CONFIG}/plugin.cpanel.settings.yml" "${user}" <<'PY' 2>/dev/null
-import re,sys,io
+    printf '{"api_tokens":%s,"self_signed_hosts":%s}' "${CPANEL_API_TOKENS}" "${CPANEL_SELF_SIGNED_HOSTS:-[]}" ;
+    return 0 ;
+  fi
+  # Either `key: {a: b}` / `key: [a, b]` on one line, or a nested map / list under `key:`.
+  python3 - "${WORKSPACE_CONFIG}/plugin.cpanel.settings.yml" <<'PY' 2>/dev/null
+import re,sys,io,json
 s=io.open(sys.argv[1],encoding='utf-8').read()
-want=sys.argv[2]
-m=re.search(r'^api_tokens:[ \t]*(\{.*\})[ \t]*$', s, re.M)
-if m:
-    for pair in m.group(1).strip('{}').split(','):
-        if ':' in pair:
-            k,v=pair.split(':',1)
-            if k.strip().strip('"\'')==want: print(v.strip().strip('"\'')); break
-else:
-    on=False
+def q(v): return v.strip().strip('"\'')
+def block(key):
+    m=re.search(r'^'+key+r':[ \t]*([\{\[].*[\}\]])[ \t]*$', s, re.M)
+    if m:
+        inner=m.group(1)[1:-1]
+        if m.group(1).startswith('['): return [q(x) for x in inner.split(',') if q(x)]
+        out={}
+        for pair in inner.split(','):
+            if ':' in pair:
+                k,v=pair.split(':',1); out[q(k)]=q(v)
+        return out
+    out=None; on=False
     for line in s.split('\n'):
-        if re.match(r'^api_tokens:\s*$', line): on=True; continue
+        if re.match(r'^'+key+r':\s*$', line): on=True; continue
         if on:
             if line and not line.startswith(' '): break
+            mm=re.match(r'^\s+-\s*(.*?)\s*$', line)
+            if mm:
+                out=out if isinstance(out,list) else []; out.append(q(mm.group(1))); continue
             mm=re.match(r'^\s+([^#\s:]+):\s*(.*?)\s*$', line)
-            if mm and mm.group(1)==want: print(mm.group(2).strip('"\'')); break
+            if mm:
+                out=out if isinstance(out,dict) else {}; out[q(mm.group(1))]=q(mm.group(2))
+    return out
+print(json.dumps({"api_tokens": block('api_tokens') or {}, "self_signed_hosts": block('self_signed_hosts') or []}))
 PY
-  fi
+}
+
+# The token bound to user@host on stdout, or nothing; why there is none goes to stderr.
+function cpanel_token_for() {
+  local user="$1" host="$2";
+  cpanel_settings_json | python3 -c 'import json,sys
+d=json.load(sys.stdin); m=d.get("api_tokens") or {}
+user=sys.argv[1]; host=sys.argv[2].strip().lower().rstrip(".")
+ok=lambda v: str(v or "").strip() not in ("", "CHANGE_ME")
+conf="under api_tokens in core/config/plugin.cpanel.settings.yml"
+for k,v in m.items():
+    if "@" in k:
+        u,h=k.rsplit("@",1)
+        if u==user and h.strip().lower().rstrip(".")==host:
+            if ok(v): print(v); sys.exit(0)
+            break
+if ok(m.get(user)):
+    sys.exit("The token of %s is not bound to a server: rename its key to %s@<its cPanel server> %s. Nothing was sent to %s, the host this link names." % (user,user,conf,host))
+for k,v in m.items():
+    if k.startswith(user+"@") and ok(v):
+        sys.exit("The token of %s is bound to %s, not to %s, the host this link names: nothing was sent." % (user,k.rsplit("@",1)[1],host))
+sys.exit("No API token for %s@%s: add %s@%s: <token> %s (cPanel → Security → Manage API Tokens)." % (user,host,user,host,conf))' "${user}" "${host}" ;
+}
+
+# Whether the settings let this host's certificate go unchecked (a server with a self-signed one).
+function cpanel_self_signed() {
+  cpanel_settings_json | python3 -c 'import json,sys
+h=sys.argv[1].strip().lower().rstrip(".")
+sys.exit(0 if any(str(x).strip().lower().rstrip(".")==h for x in (json.load(sys.stdin).get("self_signed_hosts") or [])) else 1)' "$1" 2>/dev/null ;
 }
 
 function cpanel_ssh_key() {
@@ -43,14 +85,10 @@ function cpanel_ssh_key() {
 # The account's API token is what the UAPI calls need (the domains: the status, --environments,
 # --select); SSH (the pulls, the deploy, the log) does not. An empty value or CHANGE_ME is no token.
 function ensure_cpanel_token() {
-  local user token;
-  user="$(cpanel_link_get "$1" user)";
-  token="$(cpanel_token_for "${user}")";
-  if [ -z "${token}" ] || [ "${token}" == 'CHANGE_ME' ] ; then
-    echo "No API token for cPanel user ${user}: add ${user}: <token> under api_tokens in core/config/plugin.cpanel.settings.yml (cPanel → Security → Manage API Tokens)." ;
-    return 1 ;
-  fi
-  return 0 ;
+  local user host;
+  user="$(cpanel_link_get "$1" user)"; host="$(cpanel_link_get "$1" host)";
+  cpanel_token_for "${user}" "${host}" 2>&1 >/dev/null ;
+  [ -n "$(cpanel_token_for "${user}" "${host}" 2>/dev/null)" ] ;
 }
 
 function ensure_cpanel() {
@@ -85,8 +123,17 @@ function cpanel_uapi() {
   local project_path="$1" call="$2" user host token;
   ensure_cpanel_token "${project_path}" >&2 || return 1 ;
   user="$(cpanel_link_get "${project_path}" user)"; host="$(cpanel_link_get "${project_path}" host)";
-  token="$(cpanel_token_for "${user}")";
-  curl -sS -k -m 30 -H "Authorization: cpanel ${user}:${token}" "https://${host}:2083/execute/${call}" ;
+  token="$(cpanel_token_for "${user}" "${host}" 2>/dev/null)";
+  [[ "${host}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "The link names no valid host: ${host}" >&2; return 1; } ;
+  # The header from a file only this user can read, never on curl's command line (ps, /proc/<pid>/cmdline);
+  # the certificate checked unless the settings list the host in self_signed_hosts.
+  local dir tls=() rc;
+  cpanel_self_signed "${host}" && tls=(-k) ;
+  dir="$(mktemp -d)" || return 1 ;
+  ( umask 077; printf 'Authorization: cpanel %s:%s\n' "${user}" "${token}" > "${dir}/headers" ) ;
+  curl -sS "${tls[@]}" -m 30 -H "@${dir}/headers" "https://${host}:2083/execute/${call}" ; rc=$? ;
+  rm -rf "${dir}" ;
+  return ${rc} ;
 }
 
 function cpanel_list_environments() {
