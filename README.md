@@ -1,5 +1,9 @@
 # @webship.co/workspace-cpanel
 
+<!-- links:start -->
+**Links:** [npm](https://www.npmjs.com/package/@webship.co/workspace-cpanel) · [GitHub](https://github.com/webship/workspace-cpanel) · [Issues](https://github.com/webship/workspace-cpanel/issues) · [Releases](https://github.com/webship/workspace-cpanel/releases) · [Docs](https://webship.co/docs/webship-workspace/1.0.x/plugins/cpanel) · [Webship Workspace](https://webship.co/docs/webship-workspace/1.0.x)
+<!-- links:end -->
+
 cPanel for the [Webship Workspace](https://github.com/webship/workspace) dashboard: the **CPANEL**
 menu on every site row, a live-site chip on the project card, "Link to cPanel" when a new folder is
 made, and the `cmd-tools-cpanel.sh` command in every site workspace. A provider of
@@ -8,15 +12,17 @@ the environments modal, the get-database-and-files flow and the New-folder secti
 
 cPanel has no CLI of its own, so the dashboard talks to the UAPI over HTTPS (port 2083) with an API token per account, and the pulls, the deploy and the log go over SSH (`ssh`, `rsync`, `drush sql:dump` in the remote docroot). The link is `user@host:/home/user/public_html`; the environments are the account's domains, each a live site.
 
-## Use it
+## Install
 
 ```bash
 cd ~/workspace
-bash core/scripts/plugins.sh --require github:webship/workspace-cpanel
+bash core/scripts/plugins.sh --require @webship.co/workspace-cpanel
 bash core/scripts/plugins.sh --activate cpanel
 bash core/scripts/plugins.sh --install cpanel
 bash core/scripts/plugins.sh --configure cpanel      # core/config/plugin.cpanel.settings.yml
 ```
+
+Or the same steps with the core's command line, from the workspace: `webship-workspace plugin require cpanel --with-needs`, then `plugin activate`, `plugin install` (and `plugin configure`) with the same name.
 
 The same four steps are buttons on the dashboard's **Settings → Plugins** page.
 
